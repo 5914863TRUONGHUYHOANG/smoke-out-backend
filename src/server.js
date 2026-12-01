@@ -2,15 +2,29 @@ import express from 'express';
 import cors from 'cors';
 import { z } from 'zod';
 import { pool, tx } from './db.js';
-import { registerUser, loginUser } from './auth.js';
+import {
+  registerUser,
+  loginUser,
+  ensurePasswordResetTable,
+  requestPasswordReset,
+  verifyPasswordResetCode,
+  confirmPasswordReset,
+} from './auth.js';
 import { createExerciseLog } from './exerciseLogs.js';
 import { ingestRecords } from './health.js';
 import { syncFitbit } from './fitbit.js';
 import { recommend } from './reco/service.js';
 import { SYMPTOMS } from './reco/ranking.js';
-import { coachChat, coachHistory } from './coach/service.js';
+//import { coachChat, coachHistory } from './coach/service.js'; 다음 학기 개발할 기능
 import { claimMilestones, pointSummary } from './points/service.js';
 import { startNotificationScheduler } from './notifications.js';
+import {
+  ensureUserSettingsTable,
+  getUserSummary,
+  updateUserProfile,
+  getNotificationSettings,
+  updateNotificationSettings,
+} from './me.js';
 
 const app = express();
 app.use(cors());
@@ -24,6 +38,9 @@ const PUBLIC_API_PATHS = new Set([
   '/auth/login',
   '/auth/signup',
   '/auth/register',
+  '/auth/password-reset/request',
+  '/auth/password-reset/verify',
+  '/auth/password-reset/confirm',
 ]);
 
 app.use('/api', async (req, res, next) => {
@@ -91,6 +108,24 @@ const handleLogin = wrap(async (req, res) => {
 
 app.post(['/api/signup', '/api/register', '/api/auth/signup', '/api/auth/register'], handleSignup);
 app.post(['/api/login', '/api/auth/login'], handleLogin);
+app.post(
+  '/api/auth/password-reset/request',
+  wrap(async (req, res) => {
+    res.json(await requestPasswordReset(req.body));
+  }),
+);
+app.post(
+  '/api/auth/password-reset/verify',
+  wrap(async (req, res) => {
+    res.json(await verifyPasswordResetCode(req.body));
+  }),
+);
+app.post(
+  '/api/auth/password-reset/confirm',
+  wrap(async (req, res) => {
+    res.json(await confirmPasswordReset(req.body));
+  }),
+);
 
 app.get('/api/exercises', wrap(async (_req, res) => {
   const { rows } = await pool.query('SELECT * FROM exercises WHERE is_active ORDER BY exercise_id');
@@ -98,27 +133,52 @@ app.get('/api/exercises', wrap(async (_req, res) => {
 }));
 
 app.get('/api/rankings', wrap(async (req, res) => {
-  const { limit } = z.object({
+  const { limit, period } = z.object({
     limit: z.coerce.number().int().min(1).max(100).default(50),
+    period: z.enum(['total', 'weekly']).default('total'),
   }).parse(req.query);
+  const orderCol = period === 'weekly' ? 'weekly_points' : 'total_points';
   const { rows } = await pool.query(
     `WITH totals AS (
        SELECT u.user_id, u.nickname,
-              COALESCE(r.total_points, 0)::integer AS total_points
+              COALESCE(r.total_points, 0)::integer AS total_points,
+              COALESCE(r.weekly_points, 0)::integer AS weekly_points
        FROM users u
        LEFT JOIN user_ranks r ON r.user_id = u.user_id
      ),
      ranked AS (
-       SELECT RANK() OVER (ORDER BY total_points DESC) AS rank,
-              user_id, nickname, total_points
+       SELECT RANK() OVER (ORDER BY ${orderCol} DESC)::integer AS rank,
+              user_id, nickname, total_points, weekly_points,
+              ${orderCol} AS points
        FROM totals
      )
-     SELECT rank, user_id, nickname, total_points
+     SELECT rank, user_id, nickname, total_points, weekly_points, points
      FROM ranked
      ORDER BY rank, nickname
      LIMIT $1`,
     [limit]);
   res.json(rows);
+}));
+
+app.get('/api/me/summary', wrap(async (req, res) => {
+  res.json(await getUserSummary(req.userId));
+}));
+
+app.get('/api/profile', wrap(async (req, res) => {
+  const summary = await getUserSummary(req.userId);
+  res.json(summary.user);
+}));
+
+app.put('/api/profile', wrap(async (req, res) => {
+  res.json(await updateUserProfile(req.userId, req.body));
+}));
+
+app.get('/api/settings/notifications', wrap(async (req, res) => {
+  res.json(await getNotificationSettings(req.userId));
+}));
+
+app.put('/api/settings/notifications', wrap(async (req, res) => {
+  res.json(await updateNotificationSettings(req.userId, req.body));
 }));
 
 app.post('/api/symptom-logs', wrap(async (req, res) => {
@@ -274,7 +334,11 @@ app.use((error, _req, res, _next) => {
   });
 });
 
-app.listen(process.env.PORT ?? 3000, () => {
-  console.log(`API on :${process.env.PORT ?? 3000}`);
-  startNotificationScheduler();
-});
+Promise.all([ensureUserSettingsTable(), ensurePasswordResetTable()])
+  .catch((err) => console.error('[DB init tables error]:', err))
+  .finally(() => {
+    app.listen(process.env.PORT ?? 3000, () => {
+      console.log(`API on :${process.env.PORT ?? 3000}`);
+      startNotificationScheduler();
+    });
+  });

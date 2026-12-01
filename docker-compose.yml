@@ -14,7 +14,8 @@ services:
       - ./db/03_points.sql:/docker-entrypoint-initdb.d/03_points.sql:ro
       - ./db/04_exercise_catalog.sql:/docker-entrypoint-initdb.d/04_exercise_catalog.sql:ro
       - ./db/05_seed_exercises.sql:/docker-entrypoint-initdb.d/05_seed_exercises.sql:ro
-      - ./db/06_coach.sql:/docker-entrypoint-initdb.d/06_coach.sql:ro
       - ./db/07_notifications.sql:/docker-entrypoint-initdb.d/07_notifications.sql:ro
+      - ./db/08_user_settings.sql:/docker-entrypoint-initdb.d/08_user_settings.sql:ro
+      - ./db/09_password_resets.sql:/docker-entrypoint-initdb.d/09_password_resets.sql:ro
 volumes:
   pgdata:

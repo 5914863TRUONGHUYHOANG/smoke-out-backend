@@ -37,7 +37,20 @@ export async function recommend(userId, input) {
         durationMinutes: e.duration_minutes, intensity: e.intensity, description: e.description,
         instructions: e.instructions, videoUrl: e.video_url },
       alternatives: candidates.filter((x) => x !== chosen).slice(0, 3)
-        .map((x) => ({ exerciseId: Number(x.exercise.exercise_id), title: x.exercise.title })),
+        .map((x) => {
+          const alt = x.exercise;
+          return {
+            exerciseId: Number(alt.exercise_id),
+            title: alt.title,
+            category: alt.category,
+            durationMinutes: alt.duration_minutes,
+            intensity: alt.intensity,
+            description: alt.description,
+            instructions: alt.instructions,
+            videoUrl: alt.video_url,
+            reason: x.why.length ? `${x.why.join(', ')} 기준의 대안 운동입니다.` : '안전 조건을 만족하는 대안 운동입니다.',
+          };
+        }),
     };
   });
 }

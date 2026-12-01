@@ -1,15 +1,16 @@
 import { pickValid } from './ranking.js';
 
-// Google Gemini / OpenAI 호환 Chat Completions API
+// BAZE API Gateway / OpenAI-compatible / Gemini Chat Completions API
 export async function chooseWithLLM(candidates, ctx) {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.LLM_API_KEY;
+  const bazeKey = process.env.BAZE_API_KEY;
+  const apiKey = bazeKey || process.env.LLM_API_KEY || process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
 
-  const isGemini = Boolean(process.env.GEMINI_API_KEY) || (process.env.LLM_MODEL?.toLowerCase().includes('gemini'));
-  const baseUrl = process.env.LLM_BASE_URL || (isGemini
-    ? 'https://generativelanguage.googleapis.com/v1beta/openai'
-    : 'https://api.openai.com/v1');
-  const model = process.env.LLM_MODEL || 'gemini-3.8-flash';
+  const isGeminiNative = !bazeKey && !process.env.LLM_BASE_URL && Boolean(process.env.GEMINI_API_KEY);
+  const baseUrl = (process.env.LLM_BASE_URL || (bazeKey
+    ? 'https://api.baze.co/v1/gateway'
+    : (isGeminiNative ? 'https://generativelanguage.googleapis.com/v1beta/openai' : 'https://api.openai.com/v1'))).replace(/\/+$/, '');
+  const model = process.env.LLM_MODEL || (bazeKey ? 'gpt-5.6-terra' : 'gemini-3.8-flash');
 
   const list = candidates.map((c) => ({
     exerciseId: Number(c.exercise.exercise_id), title: c.exercise.title,
@@ -37,13 +38,13 @@ export async function chooseWithLLM(candidates, ctx) {
     });
     if (!res.ok) {
       const err = await res.text().catch(() => '');
-      console.error('[Gemini Reco LLM Error]:', err);
+      console.error('[Reco LLM Error]:', err);
       return null;
     }
     const data = await res.json();
     return pickValid(JSON.parse(data.choices?.[0]?.message?.content ?? '{}'), candidates);
   } catch (err) {
-    console.error('[Gemini Reco LLM Exception]:', err);
+    console.error('[Reco LLM Exception]:', err);
     return null;
   }
 }

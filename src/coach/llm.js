@@ -1,14 +1,59 @@
-// Google Gemini Native REST API & OpenAI-compatible Fallback
+// BAZE API Gateway & Google Gemini / OpenAI-compatible Chat Completions API
 export function llmConfigured() {
-  return Boolean(process.env.GEMINI_API_KEY || (process.env.LLM_API_KEY && process.env.LLM_MODEL));
+  return Boolean(
+    process.env.BAZE_API_KEY ||
+    process.env.LLM_API_KEY ||
+    process.env.GEMINI_API_KEY
+  );
 }
 
-export async function chat({ messages }) {
-  const apiKey = process.env.GEMINI_API_KEY;
+export async function chat({ messages, tools }) {
+  const bazeKey = process.env.BAZE_API_KEY;
+  const llmKey = process.env.LLM_API_KEY || bazeKey;
+  const baseUrl = process.env.LLM_BASE_URL || (bazeKey ? 'https://api.baze.co/v1/gateway' : null);
+  const geminiKey = process.env.GEMINI_API_KEY;
 
-  if (apiKey) {
+  // 1. BAZE API Gateway / OpenAI-compatible endpoint
+  if (bazeKey || baseUrl || (llmKey && !geminiKey)) {
+    const finalBaseUrl = (baseUrl || 'https://api.baze.co/v1/gateway').replace(/\/+$/, '');
+    const model = process.env.LLM_MODEL || (bazeKey ? 'gemini-3.5-flash-lite' : 'gpt-5.4-nano');
+    const authKey = bazeKey || llmKey || geminiKey;
+
+    const body = {
+      model,
+      temperature: 0.3,
+      messages,
+    };
+    if (tools?.length) {
+      body.tools = tools.map((t) => (t.type === 'function' ? t : { type: 'function', function: t }));
+    }
+
+    const res = await fetch(`${finalBaseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(25_000),
+    });
+
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => '');
+      console.error(`[LLM Error ${res.status}]:`, errorText);
+      throw Object.assign(new Error(`LLM Error ${res.status}: ${errorText}`), { status: 502 });
+    }
+
+    const data = await res.json();
+    const msg = data.choices?.[0]?.message;
+    if (!msg) throw Object.assign(new Error('Empty LLM response'), { status: 502 });
+    return msg;
+  }
+
+  // 2. Google Gemini Native REST API (fallback if GEMINI_API_KEY is configured directly)
+  if (geminiKey) {
     const model = process.env.LLM_MODEL || 'gemini-3.8-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
 
     let systemInstruction = null;
     const contents = [];
@@ -24,7 +69,7 @@ export async function chat({ messages }) {
     }
 
     if (!contents.length) {
-      contents.push({ role: 'user', parts: [{ text: 'Xin chào' }] });
+      contents.push({ role: 'user', parts: [{ text: '안녕하세요' }] });
     }
 
     const payload = {
@@ -58,21 +103,5 @@ export async function chat({ messages }) {
     };
   }
 
-  // OpenAI-compatible fallback
-  const res = await fetch(`${process.env.LLM_BASE_URL ?? 'https://api.openai.com/v1'}/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.LLM_API_KEY}` },
-    body: JSON.stringify({
-      model: process.env.LLM_MODEL,
-      temperature: 0.3,
-      messages,
-    }),
-    signal: AbortSignal.timeout(20_000),
-  });
-
-  if (!res.ok) throw Object.assign(new Error(`LLM ${res.status}`), { status: 502 });
-  const data = await res.json();
-  const msg = data.choices?.[0]?.message;
-  if (!msg) throw Object.assign(new Error('empty LLM response'), { status: 502 });
-  return msg;
+  throw Object.assign(new Error('No LLM credentials configured'), { status: 503 });
 }

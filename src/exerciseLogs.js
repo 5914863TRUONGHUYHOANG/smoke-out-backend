@@ -6,13 +6,17 @@ import { kstDate } from './points/policy.js';
 const OVERLAP_Q = `SELECT 1 FROM exercise_logs WHERE user_id=$1 AND exercise_log_id <> COALESCE($4,-1)
   AND started_at IS NOT NULL AND started_at < $3 AND completed_at > $2 LIMIT 1`;
 
+const toUtcIso = (v) => (v instanceof Date ? v.toISOString() : new Date(v).toISOString());
+
 async function evaluate(c, log, exercise) {
+  const startedIso = toUtcIso(log.started_at);
+  const completedIso = toUtcIso(log.completed_at);
   const { rows: health } = await c.query(
     `SELECT started_at, ended_at, avg_heart_rate FROM health_records
      WHERE user_id=$1 AND started_at < $3 AND ended_at > $2`,
-    [log.user_id, log.started_at, log.completed_at]);
+    [log.user_id, startedIso, completedIso]);
   const { rowCount } = await c.query(OVERLAP_Q,
-    [log.user_id, log.started_at, log.completed_at, log.exercise_log_id ?? null]);
+    [log.user_id, startedIso, completedIso, log.exercise_log_id ?? null]);
   return verifyExercise({
     exercise, health, overlapsOtherLog: rowCount > 0,
     startedAt: new Date(log.started_at), completedAt: new Date(log.completed_at),
