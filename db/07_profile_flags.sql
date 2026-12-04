@@ -1,0 +1,7 @@
+BEGIN;
+
+ALTER TABLE user_profiles
+  ADD COLUMN IF NOT EXISTS health_flags TEXT[] NOT NULL DEFAULT '{}'::text[],
+  ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+
+COMMIT;
